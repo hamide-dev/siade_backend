@@ -5,6 +5,7 @@ import torch.nn as nn
 from torchvision import transforms
 from torchvision.models import efficientnet_b4
 from fastapi import FastAPI, UploadFile, HTTPException, File, Form, Depends
+from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 from typing import List
 from PIL import Image
@@ -86,6 +87,15 @@ app = FastAPI(
     title="SIADE - Détection de Déforestation",
     description="API reliée à PostgreSQL (Neon) avec un modèle EfficientNet-B4.",
     version="2.0.0",
+)
+
+# Configuration CORS pour autoriser toutes les origines
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 @app.on_event("startup")
