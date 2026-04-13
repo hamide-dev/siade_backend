@@ -1,0 +1,42 @@
+# ==========================
+# Fichiers IA & Data Lourde
+# ==========================
+dataset/
+dataset.rar
+checkpoints/
+history.json
+*.tif
+
+# ==========================
+# Sécurité & Environnement
+# ==========================
+.env
+siade_local.db
+siade_local.db-journal
+
+# ==========================
+# Python
+# ==========================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+venv/
+.venv/
+env/
+# Scripts de test inutiles
+find_*.py
+test_*.py
+
+# ==========================
+# Frontend React (Vite)
+# ==========================
+dasbord/node_modules/
+dasbord/dist/
+dasbord/.env*
+
+# ==========================
+# Système
+# ==========================
+.DS_Store
+Thumbs.db
