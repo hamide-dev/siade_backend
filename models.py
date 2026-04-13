@@ -19,7 +19,7 @@ class YearlyStats(Base):
     perte_foret_ha_total = Column(Integer)
     
     # Relation avec les parcs
-    parcs = relationship("ParkStats", back_populates="annee_stat", cascade="all, delete-orphan")
+    parcs_nationaux = relationship("ParkStats", back_populates="annee_stat", cascade="all, delete-orphan")
 
 class ParkStats(Base):
     __tablename__ = "park_stats"
@@ -31,4 +31,4 @@ class ParkStats(Base):
     perte_ha = Column(Integer)
     etat = Column(String) # Stable, Alerte, Critique
     
-    annee_stat = relationship("YearlyStats", back_populates="parcs")
+    annee_stat = relationship("YearlyStats", back_populates="parcs_nationaux")

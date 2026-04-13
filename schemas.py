@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional
 
 # --- Schemas Prédiction ---
@@ -26,8 +26,12 @@ class ParkStatsResponse(BaseModel):
     perte_ha: int = Field(..., example=1200)
     etat: str = Field(..., description="Stable, Alerte, ou Critique", example="Stable")
 
+    model_config = ConfigDict(from_attributes=True)
+
 class YearlyStatsResponse(BaseModel):
     annee: int = Field(..., example=2023)
     hectares_surveilles_total: int = Field(..., example=2450000)
     perte_foret_ha_total: int = Field(..., example=32000)
     parcs_nationaux: List[ParkStatsResponse]
+
+    model_config = ConfigDict(from_attributes=True)
