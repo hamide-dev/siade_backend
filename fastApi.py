@@ -13,9 +13,40 @@ from PIL import Image
 import models
 import schemas
 from database import engine, get_db, SessionLocal
+from schemas import AllZonesResponse
+from sqlalchemy import text
+
+# ── Migration sécurisée : ajoute les colonnes manquantes sans détruire les données ──
+def run_safe_migrations():
+    """
+    Ajoute les nouvelles colonnes aux tables existantes si elles n'existent pas encore.
+    Évite l'erreur 'column does not exist' au lieu d'utiliser Alembic.
+    """
+    migrations = [
+        # Colonne updated_at sur zone_history
+        """
+        DO $$ BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_name='zone_history' AND column_name='updated_at'
+            ) THEN
+                ALTER TABLE zone_history ADD COLUMN updated_at TIMESTAMPTZ DEFAULT NOW();
+            END IF;
+        END $$;
+        """,
+    ]
+    with engine.connect() as conn:
+        for stmt in migrations:
+            try:
+                conn.execute(text(stmt))
+                conn.commit()
+            except Exception as e:
+                print(f"[MIGRATION] Ignoré (peut-être SQLite ou déjà appliqué) : {e}")
 
 # ── Initialisation de la Base de Données ───────────────────────────────────
-models.Base.metadata.create_all(bind=engine)
+run_safe_migrations()          # ← ajoute les colonnes manquantes AVANT create_all
+models.Base.metadata.create_all(bind=engine)  # ← crée les nouvelles tables (zone_detection_log)
+
 
 # ── Configuration de l'IA ──────────────────────────────────────────────────
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -199,13 +230,28 @@ async def predict(
     else:
         new_zone = models.ZoneHistory(zone_id=zone_id, state=new_state, last_confidence=result["confidence"])
         db.add(new_zone)
+    
+    # ── Écriture dans le journal ZoneDetectionLog ────────────────────────────
+    log_entry = models.ZoneDetectionLog(
+        zone_id          = zone_id,
+        filename         = file.filename,
+        prediction       = new_state,
+        previous_state   = old_state,
+        score            = result["score"],
+        confidence       = result["confidence"],
+        margin_error     = result["margin_error"],
+        interval_95_low  = result["interval_95"][0],
+        interval_95_high = result["interval_95"][1],
+        alert            = alert,
+    )
+    db.add(log_entry)
     db.commit()
 
     result.update({
-        "zone_id": zone_id,
-        "filename": file.filename,
+        "zone_id":        zone_id,
+        "filename":       file.filename,
         "previous_state": old_state,
-        "alert": alert
+        "alert":          alert
     })
     return result
 
@@ -227,6 +273,9 @@ async def predict_batch(
 
     results = []
 
+    # ── Optimisation : Récupérer toutes les zones existantes en UN SEUL appel ──
+    existing_zones = {z.zone_id: z for z in db.query(models.ZoneHistory).filter(models.ZoneHistory.zone_id.in_(zone_ids)).all()}
+
     for file, zone_id in zip(files, zone_ids):
         if not file.content_type or not file.content_type.startswith("image/"):
             continue
@@ -236,7 +285,8 @@ async def predict_batch(
         tensor = val_test_transform(image)
         result = predict_zone(model, tensor, DEVICE)
 
-        zone = db.query(models.ZoneHistory).filter(models.ZoneHistory.zone_id == zone_id).first()
+        # Récupération depuis la map optimisée
+        zone = existing_zones.get(zone_id)
         old_state = zone.state if zone else "Intacte"
         new_state = result["prediction"]
 
@@ -248,7 +298,22 @@ async def predict_batch(
         else:
             new_zone = models.ZoneHistory(zone_id=zone_id, state=new_state, last_confidence=result["confidence"])
             db.add(new_zone)
+            existing_zones[zone_id] = new_zone # éviter les doublons si même zone_id dans batch
         
+        log_entry = models.ZoneDetectionLog(
+            zone_id          = zone_id,
+            filename         = file.filename,
+            prediction       = new_state,
+            previous_state   = old_state,
+            score            = result["score"],
+            confidence       = result["confidence"],
+            margin_error     = result["margin_error"],
+            interval_95_low  = result["interval_95"][0],
+            interval_95_high = result["interval_95"][1],
+            alert            = alert,
+        )
+        db.add(log_entry)
+
         result.update({
             "zone_id": zone_id,
             "filename": file.filename,
@@ -259,3 +324,29 @@ async def predict_batch(
 
     db.commit()
     return {"results": results}
+
+
+@app.get("/zones", response_model=schemas.AllZonesResponse, tags=["Historique Zones"])
+async def get_all_zones(db: Session = Depends(get_db)):
+    """
+    Retourne toutes les zones suivies avec leur historique complet de détections.
+    Utilisé par le frontend pour pré-charger l'historique au démarrage.
+    """
+    zones = db.query(models.ZoneHistory).all()
+    total_detections = db.query(models.ZoneDetectionLog).count()
+    return {
+        "total_zones":      len(zones),
+        "total_detections": total_detections,
+        "zones":            zones,
+    }
+
+
+@app.get("/zones/{zone_id}", response_model=schemas.ZoneHistoryResponse, tags=["Historique Zones"])
+async def get_zone_detail(zone_id: str, db: Session = Depends(get_db)):
+    """
+    Retourne le détail et l'historique complet d'une zone spécifique.
+    """
+    zone = db.query(models.ZoneHistory).filter(models.ZoneHistory.zone_id == zone_id).first()
+    if not zone:
+        raise HTTPException(status_code=404, detail=f"Zone '{zone_id}' introuvable.")
+    return zone
